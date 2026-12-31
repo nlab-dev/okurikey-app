@@ -1,14 +1,16 @@
 import SwiftUI
 
+enum Shift { case off, once, lock }
+
 /// English mode: PC-style QWERTY. Letters are typed as-is (no conversion).
 struct QwertyKeys: View {
     @ObservedObject var engine: InputEngine
+    /// Kept by KeyboardView, so caps lock survives a visit to the number and symbol pages.
+    @Binding var shift: Shift
     let returnLabel: String
     let onModeCycle: () -> Void
     let onSymbol: () -> Void
 
-    private enum Shift { case off, once, lock }
-    @State private var shift: Shift = .off
 
     private static let rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"].map { $0.map { String($0) } }
 
@@ -21,7 +23,7 @@ struct QwertyKeys: View {
                 HStack(spacing: gap) { letters(Self.rows[0], width: unit) }
                 HStack(spacing: gap) { letters(Self.rows[1], width: unit) }
                 HStack(spacing: gap) {
-                    ActionKey(label: shiftLabel, accent: shift != .off) { shift = nextShift }
+                    ActionKey(label: shiftLabel, accent: shift == .once, strong: shift == .lock, onHold: { shift = .lock }) { shift = nextShift }
                         .frame(width: side)
                     letters(Self.rows[2], width: unit)
                     ActionKey(label: "⌫", repeats: true, feedback: Feedback.delete) { engine.backspace() }
@@ -39,7 +41,7 @@ struct QwertyKeys: View {
         }
     }
 
-    /// ⇧ cycles: next letter only → caps lock → off.
+    /// ⇧ cycles: next letter only → caps lock → off. Holding it goes straight to caps lock.
     private var nextShift: Shift {
         switch shift {
         case .off: return .once

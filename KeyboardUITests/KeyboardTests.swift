@@ -72,11 +72,48 @@ final class KeyboardTests: XCTestCase {
         add(a)
     }
 
-    func testTyping() throws {
+    private func openKeyboard() {
         app.launch()
         app.swipeUp()
         XCTAssertTrue(field.waitForExistence(timeout: 30))
         field.tap()
+    }
+
+    /// Taps a key that changes the page, so the keys have to be looked up again.
+    private func turnPage(_ label: String) {
+        tap(label)
+        frames = [:]
+        sleep(1)
+    }
+
+    /// Caps lock: ⇧ twice or a long press; it survives the number and symbol pages.
+    func testCapsLock() throws {
+        openKeyboard()
+        turnPage("あa1")
+        tap("⇧"); tap("⇧")
+        tap("A"); tap("B")
+        shot("caps lock")
+        turnPage("あa1")
+        tap("1")
+        turnPage("abc")
+        tap("C")
+        turnPage("記号")
+        turnPage("abc")
+        tap("D")
+        tap("⇪")
+        tap("e")
+        let f = key("⇧")
+        point(CGPoint(x: f.midX, y: f.midY)).press(forDuration: 1)
+        tap("F")
+        tap("⇪")
+        tap("⇧")
+        tap("G"); tap("h")
+        print("RESULT caps\t\(text)")
+        XCTAssertEqual(text, "AB1CDeFGh")
+    }
+
+    func testTyping() throws {
+        openKeyboard()
         sleep(8)  // the neural model loads
         shot("keyboard")
         print("TREE\n" + app.debugDescription)

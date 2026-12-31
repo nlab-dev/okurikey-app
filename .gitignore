@@ -10,3 +10,4 @@ Keyboard/Info.plist
 Keyboard/Names/
 mozc/
 Converter/Package.resolved
+__pycache__/

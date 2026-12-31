@@ -22,6 +22,7 @@ struct KeyboardView: View {
     @State private var mode: KeyboardMode = .kana
     /// Where the symbol page and the 123 key return to.
     @State private var typingMode: KeyboardMode = .kana
+    @State private var shift: Shift = .off
     @State private var panel: Panel?
     @AppStorage(Settings.keyHeightKey) private var keyHeight: Double = 52
 
@@ -59,6 +60,7 @@ struct KeyboardView: View {
                     case .english:
                         QwertyKeys(
                             engine: engine,
+                            shift: $shift,
                             returnLabel: returnLabel,
                             onModeCycle: { switchMode(to: Self.next(after: mode)) },
                             onSymbol: { switchMode(to: .symbol) }
@@ -150,6 +152,7 @@ struct KeyboardView: View {
     private func switchMode(to newMode: KeyboardMode) {
         engine.commitRaw()
         if newMode == .kana || newMode == .english { typingMode = newMode }
+        if shift == .once { shift = .off }
         mode = newMode
     }
 
@@ -278,30 +281,35 @@ struct ActionKey: View {
     let label: String
     let isFunction: Bool
     let accent: Bool
+    let strong: Bool
     let fontSize: CGFloat
     let repeats: Bool
     let feedback: () -> Void
+    let onHold: (() -> Void)?
     let action: () -> Void
 
     @State private var pressed = false
     @StateObject private var repeater = Repeater()
 
-    init(label: String, isFunction: Bool = true, accent: Bool = false, fontSize: CGFloat = 20, repeats: Bool = false,
-         feedback: @escaping () -> Void = Feedback.modifier, action: @escaping () -> Void) {
+    /// `strong`: inverted colors, for a key that stays switched on. `onHold` replaces `action` when the key is held.
+    init(label: String, isFunction: Bool = true, accent: Bool = false, strong: Bool = false, fontSize: CGFloat = 20, repeats: Bool = false,
+         feedback: @escaping () -> Void = Feedback.modifier, onHold: (() -> Void)? = nil, action: @escaping () -> Void) {
         self.label = label
         self.isFunction = isFunction
         self.accent = accent
+        self.strong = strong
         self.fontSize = fontSize
         self.repeats = repeats
         self.feedback = feedback
+        self.onHold = onHold
         self.action = action
     }
 
     var body: some View {
         RoundedRectangle(cornerRadius: 8)
-            .fill(pressed ? Palette.pressed : (accent ? Palette.accent : (isFunction ? Palette.functionKey : Palette.key)))
-            .overlay(Text(label).font(.system(size: fontSize)).minimumScaleFactor(0.5).lineLimit(1).padding(.horizontal, 2))
-            .foregroundColor(Palette.text)
+            .fill(strong ? Palette.text : (pressed ? Palette.pressed : (accent ? Palette.accent : (isFunction ? Palette.functionKey : Palette.key))))
+            .overlay(Text(label).font(.system(size: fontSize)).minimumScaleFactor(0.5).lineLimit(1).padding(.horizontal, 2)
+                .foregroundColor(strong ? Palette.background : Palette.text))
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -310,10 +318,12 @@ struct ActionKey: View {
                         pressed = true
                         feedback()
                         if repeats { repeater.start(action) }
+                        if let onHold { repeater.startHold { feedback(); onHold() } }
                     }
                     .onEnded { _ in
                         pressed = false
-                        if repeats { repeater.stop() } else { action() }
+                        repeater.stop()
+                        if !repeats && !repeater.held { action() }
                     }
             )
             .accessibilityLabel(label)
@@ -365,9 +375,18 @@ struct SpaceKey: View {
     }
 }
 
-/// Fires once on press, then repeats while held (⌫ ◀ ▶).
+/// Fires once on press, then repeats while held (⌫ ◀ ▶); or fires once when held (⇧).
 final class Repeater: ObservableObject {
     private var timer: Timer?
+    private(set) var held = false
+
+    func startHold(_ action: @escaping () -> Void) {
+        held = false
+        timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
+            self?.held = true
+            action()
+        }
+    }
 
     func start(_ action: @escaping () -> Void) {
         action()
