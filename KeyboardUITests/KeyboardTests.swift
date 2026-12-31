@@ -112,6 +112,8 @@ final class KeyboardTests: XCTestCase {
         tap("確定")
         print("RESULT end\t\(text)")
         shot("end")
-        XCTAssertTrue(text.hasSuffix("ありがとう"), text)
+        // Each round leaves かし before the cursor and な after it; the last five ⌫ took しかしかし away.
+        let expected = "今日は雨が降る" + String(repeating: "かし", count: 12).dropLast(5) + "ありがとう" + String(repeating: "な", count: 12)
+        XCTAssertEqual(text, expected)
     }
 }

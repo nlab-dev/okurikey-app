@@ -11,12 +11,15 @@ public func orderedCandidates(
     let known = Set(results.map(\.text)), added = dictionary.filter { $0.rubyCount == reading.count && !known.contains($0.text) }
     let own = added.filter { $0.text == preferred }
     // One spelling can be several words: こと is above all the "thing" of 食べること, but also a rare noun. A spelling
-    // counts as its most common word.
+    // counts as its most common word. The converter also offers every reading as it is, in both kana, as a made-up
+    // proper noun with a fixed score; those are not words (a ward in kana would beat its kanji).
     var words: [String: [DicdataElement]] = [:]
-    for c in results + dictionary where c.rubyCount == reading.count && c.data.count == 1 { words[c.text, default: []].append(c.data[0]) }
+    for c in results + dictionary where c.rubyCount == reading.count && c.data.count == 1 {
+        if !isKana(c.text) || c.data[0].lcid != CIDData.固有名詞.cid { words[c.text, default: []].append(c.data[0]) }
+    }
     var results = bestFirst(results + own, words: words, reading: reading, preferred: preferred) + added.filter { $0.text != preferred }
     if results.first?.text != preferred, let i = dictionaryPick(
-        over: results.first, dictionary, reading: reading, likelihood: { (words[$0] ?? []).map(likelihood).max() ?? -.infinity })
+        over: results.first, dictionary, reading: reading, likelihood: { (words[$0] ?? []).map(likelihood).max() })
         .flatMap({ pick in results.firstIndex { $0.text == pick.text } }) {
         results.insert(results.remove(at: i), at: 0)
     }
@@ -32,7 +35,7 @@ public func orderedCandidates(
 
 /// Two kinds of readings where the dictionary knows better than the model.
 private func dictionaryPick(
-    over top: Candidate?, _ dictionary: [Candidate], reading: String, likelihood: (String) -> Float
+    over top: Candidate?, _ dictionary: [Candidate], reading: String, likelihood: (String) -> Float?
 ) -> Candidate? {
     guard let top else { return nil }
     let exact = dictionary.filter { $0.rubyCount == reading.count }
@@ -41,10 +44,11 @@ private func dictionaryPick(
     // 買わ over 川, 産ま over 馬: the model may pick a verb form that cannot stand alone. When the reading is one word,
     // the dictionary's statistics, which include how well a word ends a phrase, overrule it if the gap is large.
     // The same goes for words that are nearly always written in hiragana (こと, ところ).
-    guard top.data.count == 1, !isKana(top.text) else { return nil }
+    guard top.data.count == 1, !isKana(top.text), let topLikelihood = likelihood(top.text) else { return nil }
     return exact.filter { $0.data.count == 1 && (!isKana($0.text) || $0.text == reading) }
-        .max { likelihood($0.text) < likelihood($1.text) }
-        .flatMap { likelihood($0.text) > likelihood(top.text) + 2.5 ? $0 : nil }
+        .compactMap { c in likelihood(c.text).map { (candidate: c, likelihood: $0) } }
+        .max { $0.likelihood < $1.likelihood }
+        .flatMap { $0.likelihood > topLikelihood + 2.5 ? $0.candidate : nil }
 }
 
 /// The neural model is strong on sentences but, for a bare word, tends to leave it in kana (スズキ over 鈴木, はる over 春).
@@ -72,7 +76,7 @@ private func bestFirst(_ results: [Candidate], words: [String: [DicdataElement]]
 
     guard reading.count > 1, isKana(top.text) else { return results }
     let topWord = words[top.text]?.max { $0.value() < $1.value() }
-    let topScore = topWord.map { Float($0.value()) } ?? top.data.reduce(0) { $0 + Float($1.value()) }
+    let topScore = max(topWord.map { Float($0.value()) } ?? -.infinity, top.data.reduce(0) { $0 + Float($1.value()) })
     // Pronouns, dependent nouns (こと, とき, もの: 1306-1315) and interjections (はい: 3) are normally written in kana.
     let isKanaWord = topWord.map { $0.lcid == 3 || (1306...1315).contains($0.lcid) } ?? false
     let nouns = [CIDData.一般名詞.cid, 1298]  // 1298: verbal nouns (連絡, 確認)
