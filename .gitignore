@@ -1,0 +1,12 @@
+*.xcodeproj/
+build/
+Payload/
+*.ipa
+.DS_Store
+App/Info.plist
+Keyboard/Info.plist
+*.gguf
+.build/
+Keyboard/Names/
+mozc/
+Converter/Package.resolved

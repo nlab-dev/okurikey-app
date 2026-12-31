@@ -1,0 +1,58 @@
+# XcodeGen spec. CI runs `xcodegen generate` on macOS, so no .xcodeproj is committed.
+name: OkuriKey
+options:
+  bundleIdPrefix: dev.okurikey
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  Converter:
+    path: Converter
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.5.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  OkuriKey:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - target: Keyboard
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: OkuriKey
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.okurikey.app
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  Keyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Keyboard
+        excludes: [Names]
+      - path: Keyboard/Names
+        type: folder
+    dependencies:
+      - package: Converter
+    info:
+      path: Keyboard/Info.plist
+      properties:
+        CFBundleDisplayName: OkuriKey
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionAttributes:
+            IsASCIICapable: false
+            PrefersRightToLeft: false
+            PrimaryLanguage: ja-JP
+            RequestsOpenAccess: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.okurikey.app.keyboard
+        SWIFT_OBJC_INTEROP_MODE: objcxx # required to import the converter with its C++ (llama.cpp) part
