@@ -112,6 +112,23 @@ final class KeyboardTests: XCTestCase {
         XCTAssertEqual(text, "AB1CDeFGh")
     }
 
+    /// iOS keeps the keyboard's process between apps and makes a new keyboard in it each time. Compare the times with memory.txt.
+    func testReopen() throws {
+        let clock = DateFormatter()
+        clock.timeZone = TimeZone(identifier: "UTC")
+        clock.dateFormat = "HH:mm:ss"
+        for i in 1...6 {
+            openKeyboard()
+            sleep(6)
+            type("きょうはあめがふる")
+            sleep(2)
+            tap("確定")
+            sleep(2)
+            print("RESULT open\t\(i)\t\(clock.string(from: Date()))\t\(text)")
+            XCTAssertEqual(text, "きょうはあめがふる")
+        }
+    }
+
     func testTyping() throws {
         openKeyboard()
         sleep(8)  // the neural model loads
