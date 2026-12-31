@@ -21,13 +21,21 @@ final class InputEngine: ObservableObject {
     weak var controller: UIInputViewController?
     private var proxy: UITextDocumentProxy? { controller?.textDocumentProxy }
 
+    /// iOS makes a new keyboard for each app in the same process and may keep the old ones, so the parts that use much
+    /// memory (dictionary, neural model) and what the user picked exist once per process.
+    private static let sharedConverter = KeyboardConverter(names: names)
+    private var converter: KeyboardConverter { Self.sharedConverter }
     /// The converter is not thread-safe: every converter call goes through this serial queue.
-    private let queue = DispatchQueue(label: "okurikey.converter", qos: .userInitiated)
-    private lazy var converter = KeyboardConverter(names: Self.names)
+    private static let sharedQueue = DispatchQueue(label: "okurikey.converter", qos: .userInitiated)
+    private var queue: DispatchQueue { Self.sharedQueue }
     /// Extra name dictionary.
     private static let names = Bundle.main.bundleURL.appendingPathComponent("Names", isDirectory: true)
     private let options: ConvertRequestOptions
-    private var choices: ChoiceMemory
+    private static var sharedChoices = ChoiceMemory(url: learningDirectory.appendingPathComponent("choices.json"))
+    private var choices: ChoiceMemory {
+        get { Self.sharedChoices }
+        set { Self.sharedChoices = newValue }
+    }
     /// Text before the cursor when the composition started; the neural converter picks homophones from it.
     private var leftContext = ""
 
@@ -44,18 +52,21 @@ final class InputEngine: ObservableObject {
     /// Last committed conversion, the base for next-word predictions.
     private var lastCommitted: Candidate?
 
-    init() {
+    private static let learningDirectory: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("learning", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        choices = ChoiceMemory(url: dir.appendingPathComponent("choices.json"))
+        return dir
+    }()
+
+    init() {
         options = ConvertRequestOptions(
             N_best: 10,
             requireJapanesePrediction: true,
             requireEnglishPrediction: false,
             keyboardLanguage: .ja_JP,
             learningType: .inputAndOutput,
-            memoryDirectoryURL: dir,
+            memoryDirectoryURL: Self.learningDirectory,
             sharedContainerURL: Self.names,
             textReplacer: .withDefaultEmojiDictionary(),
             specialCandidateProviders: nil,
@@ -77,7 +88,7 @@ final class InputEngine: ObservableObject {
     // MARK: - Lifecycle
 
     /// Counts one load per process, however often the keyboard appears before it is done.
-    private var loadStarted = false
+    private static var loadStarted = false
 
     /// Load the dictionary in the background before the first key press.
     func warmUp() {
@@ -91,8 +102,8 @@ final class InputEngine: ObservableObject {
         }
         neuralLoaded = nil
         let options = self.options, neural = self.neural
-        if neural != nil, !loadStarted {
-            loadStarted = true
+        if neural != nil, !Self.loadStarted {
+            Self.loadStarted = true
             defaults.set(defaults.integer(forKey: Settings.neuralUnfinishedLoadsKey) + 1, forKey: Settings.neuralUnfinishedLoadsKey)
         }
         queue.async { [self] in
