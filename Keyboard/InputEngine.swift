@@ -23,8 +23,10 @@ final class InputEngine: ObservableObject {
 
     /// The converter is not thread-safe: every converter call goes through this serial queue.
     private let queue = DispatchQueue(label: "okurikey.converter", qos: .userInitiated)
-    private lazy var converter = KeyboardConverter()
-    private let baseOptions: ConvertRequestOptions
+    private lazy var converter = KeyboardConverter(names: Self.names)
+    /// Extra name dictionary.
+    private static let names = Bundle.main.bundleURL.appendingPathComponent("Names", isDirectory: true)
+    private let options: ConvertRequestOptions
     private var choices: ChoiceMemory
     /// Text before the cursor when the composition started; the neural converter picks homophones from it.
     private var leftContext = ""
@@ -47,34 +49,26 @@ final class InputEngine: ObservableObject {
             .appendingPathComponent("learning", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         choices = ChoiceMemory(url: dir.appendingPathComponent("choices.json"))
-        baseOptions = ConvertRequestOptions(
+        options = ConvertRequestOptions(
             N_best: 10,
             requireJapanesePrediction: true,
             requireEnglishPrediction: false,
             keyboardLanguage: .ja_JP,
             learningType: .inputAndOutput,
             memoryDirectoryURL: dir,
-            sharedContainerURL: Bundle.main.bundleURL.appendingPathComponent("Names", isDirectory: true),  // extra name dictionary
+            sharedContainerURL: Self.names,
             textReplacer: .withDefaultEmojiDictionary(),
             specialCandidateProviders: nil,
             metadata: .init(versionString: "OkuriKey 0.6")
         )
     }
 
-    /// Neural conversion settings recommended by azooKey for iPhone 15 Pro and later.
     private static let neuralModel = Bundle.main.url(forResource: "zenz-v3.2-small", withExtension: "gguf")
 
-    private var options: ConvertRequestOptions {
-        var options = baseOptions
-        if Settings.neural, neuralLoaded != false, let model = Self.neuralModel {
-            options.zenzaiMode = .on(
-                weight: model,
-                inferenceLimit: 3,
-                personalizationMode: nil,
-                versionDependentMode: .v3(.init(leftSideContext: leftContext, maxLeftSideContextLength: 20))
-            )
-        }
-        return options
+    /// nil when switched off or when it did not load.
+    private var neural: NeuralModel? {
+        guard Settings.neural, neuralLoaded != false, let url = Self.neuralModel else { return nil }
+        return NeuralModel(url: url, leftContext: leftContext)
     }
 
     var isComposing: Bool { !composing.isEmpty }
@@ -96,18 +90,18 @@ final class InputEngine: ObservableObject {
             defaults.set(0, forKey: Settings.neuralUnfinishedLoadsKey)
         }
         neuralLoaded = nil
-        let options = self.options
-        if options.zenzaiMode != .off, !loadStarted {
+        let options = self.options, neural = self.neural
+        if neural != nil, !loadStarted {
             loadStarted = true
             defaults.set(defaults.integer(forKey: Settings.neuralUnfinishedLoadsKey) + 1, forKey: Settings.neuralUnfinishedLoadsKey)
         }
         queue.async { [self] in
             var text = ComposingText()
             text.insertAtCursorPosition("あ", inputStyle: .direct)
-            _ = converter.candidates(for: text, options: options)
+            _ = converter.candidates(for: text, options: options, neural: neural)
             converter.stopComposition()
             defaults.set(0, forKey: Settings.neuralUnfinishedLoadsKey)
-            guard options.zenzaiMode != .off, let model = Self.neuralModel else { return }
+            guard neural != nil, let model = Self.neuralModel else { return }
             let loaded = converter.main.zenzStatus == "load \(model.absoluteString)"
             DispatchQueue.main.async { [self] in neuralLoaded = loaded }
         }
@@ -361,11 +355,10 @@ final class InputEngine: ObservableObject {
         // Like azooKey: convert the part before the cursor; the rest stays as kana.
         let gen = generation
         let target = composing.prefixToCursorPosition()
-        let options = self.options
-        let choices = self.choices
+        let options = self.options, neural = self.neural, choices = self.choices
         queue.async { [self] in
             guard latestGeneration.withLock({ $0 }) == gen else { return }
-            let result = Array(converter.candidates(for: target, options: options, choices: choices).prefix(60))
+            let result = Array(converter.candidates(for: target, options: options, neural: neural, choices: choices).prefix(60))
             DispatchQueue.main.async { [self] in
                 guard gen == generation else { return }
                 candidates = result
@@ -378,9 +371,8 @@ final class InputEngine: ObservableObject {
     private func ensureCandidates() {
         guard isComposing, candidatesGeneration != generation else { return }
         let target = composing.prefixToCursorPosition()
-        let options = self.options
-        let choices = self.choices
-        candidates = queue.sync { Array(converter.candidates(for: target, options: options, choices: choices).prefix(60)) }
+        let options = self.options, neural = self.neural, choices = self.choices
+        candidates = queue.sync { Array(converter.candidates(for: target, options: options, neural: neural, choices: choices).prefix(60)) }
         candidatesGeneration = generation
     }
 

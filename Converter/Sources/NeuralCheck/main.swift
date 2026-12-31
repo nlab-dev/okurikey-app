@@ -4,9 +4,9 @@ import Converter
 import Foundation
 
 let model = URL(fileURLWithPath: CommandLine.arguments[1])
-let converter = KeyboardConverter()
-let dir = FileManager.default.temporaryDirectory
 let names = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+let converter = KeyboardConverter(names: names)
+let dir = FileManager.default.temporaryDirectory
 
 @MainActor func convert(_ kana: String, choices: ChoiceMemory? = nil) -> String {
     var text = ComposingText()
@@ -15,10 +15,8 @@ let names = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
         requireJapanesePrediction: true, requireEnglishPrediction: false, keyboardLanguage: .ja_JP,
         learningType: .nothing, memoryDirectoryURL: dir, sharedContainerURL: names,
         textReplacer: .withDefaultEmojiDictionary(), specialCandidateProviders: nil,
-        zenzaiMode: .on(weight: model, inferenceLimit: 3, personalizationMode: nil,
-                        versionDependentMode: .v3(.init(leftSideContext: "", maxLeftSideContextLength: 20))),
         metadata: nil
-    ), choices: choices)
+    ), neural: NeuralModel(url: model), choices: choices)
     converter.stopComposition()
     return result.first?.text ?? ""
 }

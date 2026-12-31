@@ -61,7 +61,8 @@ final class KeyboardTests: XCTestCase {
         "ょ": ("よ", 1), "っ": ("つ", 1),
     ]
 
-    private var field: XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == %@", "ここで試せます")).firstMatch }
+    /// The app's only text field. Its placeholder is gone once it holds text, so it is not found by that.
+    private var field: XCUIElement { app.textFields.firstMatch }
     private var text: String { field.value as? String ?? "" }
 
     private func shot(_ name: String) {
@@ -89,7 +90,6 @@ final class KeyboardTests: XCTestCase {
         tap("確定")
         print("RESULT sentence\t\(text)")
         XCTAssertTrue(text.hasSuffix("今日は雨が降る"), text)
-        frames["改行"] = nil
 
         // Fast mixed input: kana, ⌫, ◀▶, ゛゜, 空白 without waiting.
         let start = Date()

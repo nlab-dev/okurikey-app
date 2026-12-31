@@ -1,4 +1,21 @@
+public import Foundation
 public import KanaKanjiConverterModuleWithDefaultDictionary
+
+/// The neural model's file and the text before the cursor, from which it picks homophones.
+public struct NeuralModel: Sendable {
+    let url: URL
+    let leftContext: String
+    public init(url: URL, leftContext: String = "") {
+        self.url = url
+        self.leftContext = leftContext
+    }
+
+    /// Settings recommended by azooKey for iPhone 15 Pro and later.
+    fileprivate func mode(inferenceLimit: Int = 3) -> ConvertRequestOptions.ZenzaiMode {
+        .on(weight: url, inferenceLimit: inferenceLimit, personalizationMode: nil,
+            versionDependentMode: .v3(.init(leftSideContext: leftContext, maxLeftSideContextLength: 20)))
+    }
+}
 
 /// The conversion exactly as the keyboard shows it. The app and the benchmark share this code, so what is measured is
 /// what the user gets. Not thread-safe.
@@ -22,25 +39,38 @@ public final class KeyboardConverter {
         ("カイチョウ", "会長"), ("カカリチョウ", "係長"), ("キョウジュ", "教授"), ("カントク", "監督"), ("センシュ", "選手"),
     ]
 
-    public init() {
+    /// `names`: the directory made by NameDictionary.
+    public init(names: URL) {
         store = DicdataStore.withDefaultDictionary()
         main = KanaKanjiConverter(dicdataStore: store)
         plain = KanaKanjiConverter(dicdataStore: store)
         // The dictionary has さん and 様 as titles but these only as ordinary nouns, so 牧野先生 lost to 巻の先生.
         // Not for `main`: in whole sentences they did harm.
-        plain.importDynamicUserDictionary(Self.titles.map { ruby, word in
+        let titles = Self.titles.map { ruby, word in
             DicdataElement(word: word, ruby: ruby, cid: 1302, mid: MIDData.一般.mid, value: -4.5)
-        })
+        }
+        let list = (try? String(contentsOf: names.appendingPathComponent("given.tsv"), encoding: .utf8)) ?? ""
+        let given = list.split(separator: "\n").compactMap { line -> DicdataElement? in
+            let f = line.split(separator: "\t")
+            guard f.count == 3, let value = Float(f[2]) else { return nil }
+            return DicdataElement(word: String(f[1]), ruby: String(f[0]), cid: CIDData.人名名.cid, mid: MIDData.一般.mid, value: PValue(value))
+        }
+        plain.importDynamicUserDictionary(titles + given)
     }
 
-    public func candidates(for text: ComposingText, options: ConvertRequestOptions, choices: ChoiceMemory? = nil) -> [Candidate] {
+    /// `options` holds everything but the neural model; without `neural` the dictionary converts alone.
+    public func candidates(
+        for text: ComposingText, options: ConvertRequestOptions, neural: NeuralModel?, choices: ChoiceMemory? = nil
+    ) -> [Candidate] {
         let reading = text.convertTarget
+        var options = options
+        options.zenzaiMode = neural?.mode() ?? .off
         // While typing, the model keeps what it settled on for the shorter reading (さく 佐久 → さくら 佐倉). A short reading
         // is converted from scratch instead.
-        if options.zenzaiMode != .off, reading.count <= Self.freshLimit { main.stopComposition() }
-        let neural = options.zenzaiMode != .off
-        let results = neural && reading.count > Self.neuralLimit ? dictionaryOnly(text, options) : main.requestCandidates(text, options: options).mainResults
-        let extra = neural && (2...Self.plainLimit).contains(reading.count) ? dictionaryOnly(text, options) : []
+        if let neural, reading.count <= Self.freshLimit { startOver(neural, options) }
+        let results = neural != nil && reading.count > Self.neuralLimit
+            ? dictionaryOnly(text, options) : main.requestCandidates(text, options: options).mainResults
+        let extra = neural != nil && (2...Self.plainLimit).contains(reading.count) ? dictionaryOnly(text, options) : []
         let preferred = choices?[reading]
         var ordered = orderedCandidates(results, dictionary: extra, reading: reading, preferred: preferred) { [store] word in
             Float(store.getCCValue(CIDData.BOS.cid, word.lcid) + word.value() + store.getCCValue(word.rcid, CIDData.EOS.cid))
@@ -51,6 +81,18 @@ public final class KeyboardConverter {
             ordered.insert(own, at: 0)
         }
         return ordered
+    }
+
+    /// Makes the model forget the previous reading. `stopComposition()` would do it too, but it also allocates the model's
+    /// working memory anew, which is too much for every key. Converting something unrelated without running the model
+    /// leaves nothing to carry over.
+    private func startOver(_ neural: NeuralModel, _ options: ConvertRequestOptions) {
+        var options = options
+        options.zenzaiMode = neural.mode(inferenceLimit: 0)
+        options.requireJapanesePrediction = false
+        var unrelated = ComposingText()
+        unrelated.insertAtCursorPosition("・", inputStyle: .direct)
+        _ = main.requestCandidates(unrelated, options: options)
     }
 
     private func dictionaryOnly(_ text: ComposingText, _ options: ConvertRequestOptions) -> [Candidate] {

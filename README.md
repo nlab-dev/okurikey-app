@@ -1,6 +1,6 @@
 # OkuriKey
 
-iPhone 用の自作キーボード。Gboard（Android）の 12 キー配列で、「た」の左に ◀、「は」の右に ▶ を置いている。かな漢字変換には [AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter)（MIT）と、変換モデル [zenz-v3.2-small](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf)（CC BY-SA 4.0、約74MB）を使う。モデルはリポジトリに入れず、ビルド時に取得する。標準の辞書に無い人名・地名（約21万1千語。「中央区」のような地名＋区・市・駅を含む）は、[Mozc](https://github.com/google/mozc) の辞書（BSD-3-Clause、IPAdic ほか）からビルド時に作る（`Converter/Sources/NameDictionary`）。アプリと測定が使う変換の入り口は `Converter/Sources/Converter/KeyboardConverter.swift`、候補の並び順の決まりは `CandidateOrder.swift` にある。
+iPhone 用の自作キーボード。Gboard（Android）の 12 キー配列で、「た」の左に ◀、「は」の右に ▶ を置いている。かな漢字変換には [AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter)（MIT）と、変換モデル [zenz-v3.2-small](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf)（CC BY-SA 4.0、約74MB）を使う。モデルはリポジトリに入れず、ビルド時に取得する。標準の辞書に無い人名・地名（約21万1千語。「中央区」のような地名＋区・市・駅を含む。1文字の名前（誠 など 約1,100件）は、文を崩さないように短い読みだけで使う）は、[Mozc](https://github.com/google/mozc) の辞書（BSD-3-Clause、IPAdic ほか）からビルド時に作る（`Converter/Sources/NameDictionary`）。アプリと測定が使う変換の入り口は `Converter/Sources/Converter/KeyboardConverter.swift`、候補の並び順の決まりは `CandidateOrder.swift` にある。
 
 ## ビルド
 main に push すると、GitHub Actions（macOS）が署名なしの `OkuriKey.ipa` を作る。Actions の実行結果ページの「Artifacts」からダウンロードする。

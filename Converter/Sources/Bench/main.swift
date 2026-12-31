@@ -12,7 +12,7 @@ let names = URL(fileURLWithPath: args[2], isDirectory: true)
 let bench = URL(fileURLWithPath: args[3], isDirectory: true)
 let sets = args.count > 4 ? Array(args[4...]) : ["surname", "surname2", "rare", "san", "fullname", "fullname2", "namesent", "place", "word", "word2", "daily",
      "new-chat", "new-work", "new-fullname", "new-place", "new-long", "judge-place", "judge-surname", "learned", "judge-learned", "ajimee"]
-let converter = KeyboardConverter()
+let converter = KeyboardConverter(names: names)
 let typed = ProcessInfo.processInfo.environment["TYPED"] != nil
 /// Milliseconds per conversion.
 var times: [Double] = []
@@ -40,14 +40,13 @@ for file in try FileManager.default.contentsOfDirectory(at: bench.appendingPathC
         requireJapanesePrediction: true, requireEnglishPrediction: false, keyboardLanguage: .ja_JP,
         learningType: item.picked == nil ? .nothing : .inputAndOutput, memoryDirectoryURL: memory, sharedContainerURL: names,
         textReplacer: .withDefaultEmojiDictionary(), specialCandidateProviders: nil,
-        zenzaiMode: .on(weight: model, inferenceLimit: 3, personalizationMode: nil,
-                        versionDependentMode: .v3(.init(leftSideContext: item.left_context, maxLeftSideContextLength: 20))),
         metadata: nil
     )
+    let neural = NeuralModel(url: model, leftContext: item.left_context ?? "")
     if let picked = item.picked {
         var text = ComposingText()
         text.insertAtCursorPosition(picked[0], inputStyle: .direct)
-        let offered = converter.candidates(for: text, options: options)
+        let offered = converter.candidates(for: text, options: options, neural: neural)
         if let candidate = offered.first(where: { $0.text == picked[1] }) {
             if ProcessInfo.processInfo.environment["NO_CHOICES"] == nil { choices!.remember(candidate, over: offered[0], for: picked[0]) }
             converter.main.updateLearningData(candidate)
@@ -62,7 +61,7 @@ for file in try FileManager.default.contentsOfDirectory(at: bench.appendingPathC
     for part in typed ? item.query.map(String.init) : [item.query] {
         text.insertAtCursorPosition(part, inputStyle: .direct)
         let start = Date()
-        out = converter.candidates(for: text, options: options, choices: choices)
+        out = converter.candidates(for: text, options: options, neural: neural, choices: choices)
         times.append(Date().timeIntervalSince(start) * 1000)
     }
     converter.stopComposition()
@@ -89,14 +88,13 @@ if sets.first == "stress" {
         requireJapanesePrediction: true, requireEnglishPrediction: false, keyboardLanguage: .ja_JP,
         learningType: .nothing, memoryDirectoryURL: dir, sharedContainerURL: names,
         textReplacer: .withDefaultEmojiDictionary(), specialCandidateProviders: nil,
-        zenzaiMode: .on(weight: model, inferenceLimit: 3, personalizationMode: nil,
-                        versionDependentMode: .v3(.init(leftSideContext: "", maxLeftSideContextLength: 20))),
         metadata: nil
     )
+    let neural = NeuralModel(url: model)
     var text = ComposingText()
     func run() -> Int {
         let start = Date()
-        _ = converter.candidates(for: text.prefixToCursorPosition(), options: options)
+        _ = converter.candidates(for: text.prefixToCursorPosition(), options: options, neural: neural)
         return Int(Date().timeIntervalSince(start) * 1000)
     }
     print("start: \(ownMemory()) MB")
@@ -119,7 +117,7 @@ if sets.first == "stress" {
     let sentence = "きょうはあめがふっていたのでいえでほんをよんでいましたがゆうがたにははれたのでさんぽにいきました"
     while text.convertTarget.count < 400 {
         text.insertAtCursorPosition(sentence, inputStyle: .direct)
-        print("\(text.convertTarget.count) kana: \(run()) ms, \(ownMemory()) MB, \(converter.candidates(for: text, options: options).first?.text.suffix(12) ?? "-")")
+        print("\(text.convertTarget.count) kana: \(run()) ms, \(ownMemory()) MB, \(converter.candidates(for: text, options: options, neural: neural).first?.text.suffix(12) ?? "-")")
         fflush(nil)
     }
     exit(0)

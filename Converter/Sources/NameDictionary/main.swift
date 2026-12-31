@@ -33,14 +33,20 @@ func katakana(_ s: some StringProtocol) -> String {
     String(String.UnicodeScalarView(s.unicodeScalars.map { ("ぁ"..."ゖ").contains($0) ? UnicodeScalar($0.value + 0x60)! : $0 }))
 }
 
+/// One-character given names (誠, 茂, 健) turned up inside ordinary words of a sentence: 不逮捕特権 became 不逮捕特健.
+/// They go into a list of their own, which KeyboardConverter uses for short readings only. The default dictionary values
+/// the one-character names it has (眞, 茂) about 2 above the formula.
+var givenNames: [String] = []
 var entries: [DicdataElement] = []
 for path in args.dropFirst(3) {
     for line in try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n") {
         let f = line.split(separator: "\t")
         guard f.count >= 5, let id = Int(f[1]), let kind = kinds[id], let end = f[1] == f[2] ? kind.cid : Int(f[2]).flatMap(right), let cost = Float(f[3]), cost <= maxCost,
-              // One-character names (健, 幕, 装) turned up inside ordinary words: 不逮捕特権 became 不逮捕特健.
-              f[4].count > 1,
               f[4].unicodeScalars.contains(where: { $0.properties.isIdeographic }) else { continue }
+        if f[4].count == 1 {
+            if f[1] == f[2], id == 1922, cost <= 5000 { givenNames.append("\(katakana(f[0]))\t\(f[4])\t\(kind.base + kind.slope * cost + 2)") }
+            continue
+        }
         entries.append(.init(word: String(f[4]), ruby: katakana(f[0]), lcid: kind.cid, rcid: end, mid: MIDData.一般.mid, value: PValue(kind.base + kind.slope * cost + penalty)))
     }
 }
@@ -49,4 +55,5 @@ try FileManager.default.createDirectory(at: output, withIntermediateDirectories:
 try DictionaryBuilder.exportDictionary(
     entries: entries, to: output, baseName: "user", shardByFirstCharacter: false, charIDFileURL: URL(fileURLWithPath: args[1])
 )
-print("NameDictionary: \(entries.count) entries")
+try Set(givenNames).sorted().joined(separator: "\n").write(to: output.appendingPathComponent("given.tsv"), atomically: true, encoding: .utf8)
+print("NameDictionary: \(entries.count) entries, \(givenNames.count) one-character given names")

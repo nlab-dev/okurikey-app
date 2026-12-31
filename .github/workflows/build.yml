@@ -75,6 +75,7 @@ jobs:
           mkdir -p $app/Frameworks
           cp -R "$(find build/SourcePackages/artifacts -type d -path '*ios-arm64/llama.framework' | head -1)" $app/Frameworks/
           test -s $app/PlugIns/Keyboard.appex/Names/user.louds || { echo "missing name dictionary"; exit 1; }
+          test -s $app/PlugIns/Keyboard.appex/Names/given.tsv || { echo "missing given names"; exit 1; }
           for lib in $(otool -L $app/PlugIns/Keyboard.appex/Keyboard | awk '/@rpath/ {print $1}'); do
             test -e "$app/Frameworks/${lib#@rpath/}" || { echo "missing library: $lib"; exit 1; }
           done

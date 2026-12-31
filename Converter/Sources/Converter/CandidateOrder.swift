@@ -10,8 +10,13 @@ public func orderedCandidates(
     // What the user picked before may be in the dictionary's list only.
     let known = Set(results.map(\.text)), added = dictionary.filter { $0.rubyCount == reading.count && !known.contains($0.text) }
     let own = added.filter { $0.text == preferred }
-    var results = bestFirst(results + own, reading: reading, preferred: preferred) + added.filter { $0.text != preferred }
-    if results.first?.text != preferred, let i = dictionaryPick(over: results.first, dictionary, reading: reading, likelihood: likelihood)
+    // One spelling can be several words: こと is above all the "thing" of 食べること, but also a rare noun. A spelling
+    // counts as its most common word.
+    var words: [String: [DicdataElement]] = [:]
+    for c in results + dictionary where c.rubyCount == reading.count && c.data.count == 1 { words[c.text, default: []].append(c.data[0]) }
+    var results = bestFirst(results + own, words: words, reading: reading, preferred: preferred) + added.filter { $0.text != preferred }
+    if results.first?.text != preferred, let i = dictionaryPick(
+        over: results.first, dictionary, reading: reading, likelihood: { (words[$0] ?? []).map(likelihood).max() ?? -.infinity })
         .flatMap({ pick in results.firstIndex { $0.text == pick.text } }) {
         results.insert(results.remove(at: i), at: 0)
     }
@@ -27,7 +32,7 @@ public func orderedCandidates(
 
 /// Two kinds of readings where the dictionary knows better than the model.
 private func dictionaryPick(
-    over top: Candidate?, _ dictionary: [Candidate], reading: String, likelihood: (DicdataElement) -> Float
+    over top: Candidate?, _ dictionary: [Candidate], reading: String, likelihood: (String) -> Float
 ) -> Candidate? {
     guard let top else { return nil }
     let exact = dictionary.filter { $0.rubyCount == reading.count }
@@ -38,12 +43,12 @@ private func dictionaryPick(
     // The same goes for words that are nearly always written in hiragana (こと, ところ).
     guard top.data.count == 1, !isKana(top.text) else { return nil }
     return exact.filter { $0.data.count == 1 && (!isKana($0.text) || $0.text == reading) }
-        .max { likelihood($0.data[0]) < likelihood($1.data[0]) }
-        .flatMap { likelihood($0.data[0]) > likelihood(top.data[0]) + 4 ? $0 : nil }  // 3 to 5 did equally well
+        .max { likelihood($0.text) < likelihood($1.text) }
+        .flatMap { likelihood($0.text) > likelihood(top.text) + 2.5 ? $0 : nil }
 }
 
 /// The neural model is strong on sentences but, for a bare word, tends to leave it in kana (スズキ over 鈴木, はる over 春).
-private func bestFirst(_ results: [Candidate], reading: String, preferred: String?) -> [Candidate] {
+private func bestFirst(_ results: [Candidate], words: [String: [DicdataElement]], reading: String, preferred: String?) -> [Candidate] {
     var results = results
     func isExact(_ c: Candidate) -> Bool { c.rubyCount == reading.count }
     func moveToFront(_ i: Int) { results.insert(results.remove(at: i), at: 0) }
@@ -66,18 +71,21 @@ private func bestFirst(_ results: [Candidate], reading: String, preferred: Strin
     }
 
     guard reading.count > 1, isKana(top.text) else { return results }
-    func score(_ c: Candidate) -> Float { c.data.reduce(0) { $0 + Float($1.value()) } }
+    let topWord = words[top.text]?.max { $0.value() < $1.value() }
+    let topScore = topWord.map { Float($0.value()) } ?? top.data.reduce(0) { $0 + Float($1.value()) }
+    // Pronouns, dependent nouns (こと, とき, もの: 1306-1315) and interjections (はい: 3) are normally written in kana.
+    let isKanaWord = topWord.map { $0.lcid == 3 || (1306...1315).contains($0.lcid) } ?? false
     let nouns = [CIDData.一般名詞.cid, 1298]  // 1298: verbal nouns (連絡, 確認)
     let names = [CIDData.人名一般.cid, CIDData.人名姓.cid, CIDData.人名名.cid, CIDData.地名一般.cid]
     /// How much rarer a kanji word may be than the plain hiragana and still win.
     func margin(_ c: Candidate) -> Float {
         let cid = c.data[0].lcid
-        return top.text == reading && (nouns.contains(cid) || (names.contains(cid) && c.text.count > 1)) ? 2.5 : 0
+        return top.text == reading && !isKanaWord && (nouns.contains(cid) || (names.contains(cid) && c.text.count > 1)) ? 2.5 : 0
     }
     let best = results.indices.filter { i in
         let c = results[i]
-        return isExact(c) && c.data.count == 1 && !isKana(c.text) && score(c) > score(top) - margin(c)
-    }.max { score(results[$0]) < score(results[$1]) }
+        return isExact(c) && c.data.count == 1 && !isKana(c.text) && Float(c.data[0].value()) > topScore - margin(c)
+    }.max { results[$0].data[0].value() < results[$1].data[0].value() }
     if let best { moveToFront(best) }
     return results
 }
