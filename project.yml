@@ -10,7 +10,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.5.0"
+    MARKETING_VERSION: "0.6.0"
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1"
 targets:
@@ -56,3 +56,24 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.okurikey.app.keyboard
         SWIFT_OBJC_INTEROP_MODE: objcxx # required to import the converter with its C++ (llama.cpp) part
+  # Types on OkuriKey itself in the simulator (build.yml, run by hand with "simulator" on). Not part of the IPA.
+  KeyboardUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [KeyboardUITests]
+    dependencies:
+      - target: OkuriKey
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.okurikey.uitests
+        TEST_TARGET_NAME: OkuriKey
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  OkuriKey:
+    build:
+      targets: {OkuriKey: all}
+  KeyboardUITests:
+    build:
+      targets: {OkuriKey: all, KeyboardUITests: [test]}
+    test:
+      targets: [KeyboardUITests]

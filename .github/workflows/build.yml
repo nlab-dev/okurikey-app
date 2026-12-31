@@ -4,9 +4,15 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      simulator:
+        description: Instead of the IPA, type on OkuriKey itself in the iOS simulator
+        type: boolean
+        default: false
 
 jobs:
   build:
+    if: ${{ !inputs.simulator }}
     runs-on: macos-15
     timeout-minutes: 40
     steps:
@@ -87,3 +93,88 @@ jobs:
         with:
           name: build-log
           path: build.log
+
+  # OkuriKey itself in the simulator: does it load, convert, survive fast typing, and how much memory does it use?
+  simulator:
+    if: ${{ inputs.simulator }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Fetch the model and build the name dictionary
+        run: |
+          curl -fsSL -o Keyboard/zenz-v3.2-small.gguf https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/ef3e66e3665fe6a19598e6578e9b88a994b647fd/ggml-model-Q5_K_M.gguf
+          echo "29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673  Keyboard/zenz-v3.2-small.gguf" | shasum -a 256 -c
+          mkdir -p mozc
+          for i in 0 1 2 3 4 5 6 7 8 9; do
+            curl -fsSL -o mozc/dictionary0$i.txt https://raw.githubusercontent.com/google/mozc/b172114467ceb7810d4d19d4b2181ff8f59e6335/src/data/dictionary_oss/dictionary0$i.txt &
+          done; wait
+          swift package --package-path Converter resolve
+          swift run -c release --package-path Converter NameDictionary "$(find Converter/.build/checkouts -name charID.chid | head -1)" Keyboard/Names mozc/dictionary0*.txt
+
+      - name: Build for the simulator
+        run: |
+          brew install xcodegen >/dev/null
+          xcodegen generate
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; r=sorted(k for k,v in d.items() if 'iOS' in k and v)[-1]; print(r, file=sys.stderr); print(next(x['udid'] for x in d[r] if x['name'].startswith('iPhone 1')))")
+          echo "SIM=$id" >> $GITHUB_ENV
+          set -o pipefail
+          xcodebuild build-for-testing -project OkuriKey.xcodeproj -scheme KeyboardUITests -configuration Release \
+            -destination "id=$id" -derivedDataPath build -skipMacroValidation -skipPackagePluginValidation \
+            | tee build.log | grep -E "error:|TEST BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "TEST BUILD SUCCEEDED" build.log
+          app=build/Build/Products/Release-iphonesimulator/OkuriKey.app
+          mkdir -p $app/Frameworks
+          cp -R "$(find build/SourcePackages/artifacts -type d -path '*/ios-*simulator/llama.framework' | head -1)" $app/Frameworks/
+          codesign -f -s - $app/Frameworks/llama.framework
+          codesign -f -s - --preserve-metadata=entitlements $app/PlugIns/Keyboard.appex
+          codesign -f -s - --preserve-metadata=entitlements $app
+
+      - name: Make OkuriKey the simulator's only keyboard
+        run: |
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          xcrun simctl boot $SIM; xcrun simctl bootstatus $SIM
+          xcrun simctl install $SIM build/Build/Products/Release-iphonesimulator/OkuriKey.app
+          s="xcrun simctl spawn $SIM defaults write"
+          $s -g AppleLanguages -array ja-JP
+          $s -g AppleLocale ja_JP
+          $s -g AppleKeyboards -array dev.okurikey.app.keyboard
+          $s -g AppleKeyboardsExpanded -int 1
+          $s com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+          xcrun simctl shutdown $SIM; xcrun simctl boot $SIM; xcrun simctl bootstatus $SIM
+
+      - name: Type on OkuriKey
+        run: |
+          # Memory of the keyboard's process, once a second (footprint is what iOS limits).
+          (while true; do
+            pid=$(pgrep -f 'PlugIns/Keyboard.appex/Keyboard' | head -1)
+            [ -n "$pid" ] && echo "$(date +%T) pid=$pid rss_kb=$(ps -o rss= -p $pid) $(footprint -p $pid 2>/dev/null | grep -m1 -i 'footprint:')"
+            sleep 1
+          done > memory.txt) &
+          set -o pipefail
+          xcodebuild test-without-building -project OkuriKey.xcodeproj -scheme KeyboardUITests -configuration Release \
+            -destination "id=$SIM" -derivedDataPath build -resultBundlePath result.xcresult 2>&1 \
+            | tee test.log | grep -E "^RESULT|error:|TEST (EXECUTE )?(SUCC|FAIL)"
+
+      - if: always()
+        run: |
+          sort -u -k2,2 memory.txt; awk 'NR % 5 == 1' memory.txt
+          for f in ~/Library/Logs/DiagnosticReports/Keyboard-*.ips; do [ -e "$f" ] && python3 Compare/show_crash.py "$f"; done
+          grep "label: '" test.log | head -80
+          xcrun xcresulttool export attachments --path result.xcresult --output-path shots || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator
+          path: |
+            build.log
+            test.log
+            memory.txt
+            shots
+          retention-days: 14

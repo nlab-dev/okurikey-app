@@ -23,7 +23,7 @@ final class InputEngine: ObservableObject {
 
     /// The converter is not thread-safe: every converter call goes through this serial queue.
     private let queue = DispatchQueue(label: "okurikey.converter", qos: .userInitiated)
-    private lazy var converter = KanaKanjiConverter.withDefaultDictionary()
+    private lazy var converter = KeyboardConverter()
     private let baseOptions: ConvertRequestOptions
     private var choices: ChoiceMemory
     /// Text before the cursor when the composition started; the neural converter picks homophones from it.
@@ -57,7 +57,7 @@ final class InputEngine: ObservableObject {
             sharedContainerURL: Bundle.main.bundleURL.appendingPathComponent("Names", isDirectory: true),  // extra name dictionary
             textReplacer: .withDefaultEmojiDictionary(),
             specialCandidateProviders: nil,
-            metadata: .init(versionString: "OkuriKey 0.5")
+            metadata: .init(versionString: "OkuriKey 0.6")
         )
     }
 
@@ -82,26 +82,33 @@ final class InputEngine: ObservableObject {
 
     // MARK: - Lifecycle
 
+    /// Counts one load per process, however often the keyboard appears before it is done.
+    private var loadStarted = false
+
     /// Load the dictionary in the background before the first key press.
     func warmUp() {
-        // iOS kills a keyboard that uses too much memory. If that happened while the neural model was loading,
-        // switch it off so the keyboard stays usable; the user can turn it back on in ⚙.
+        // iOS kills a keyboard that uses too much memory. If that happened twice in a row while the neural model was
+        // loading, switch it off so the keyboard stays usable; the user can turn it back on in ⚙. Once is not enough:
+        // iOS may also end the keyboard at that moment because the user closed it.
         let defaults = UserDefaults.standard
-        if defaults.bool(forKey: Settings.neuralLoadingKey) {
+        if defaults.integer(forKey: Settings.neuralUnfinishedLoadsKey) >= 2 {
             defaults.set(false, forKey: Settings.neuralKey)
-            defaults.set(false, forKey: Settings.neuralLoadingKey)
+            defaults.set(0, forKey: Settings.neuralUnfinishedLoadsKey)
         }
         neuralLoaded = nil
         let options = self.options
-        defaults.set(options.zenzaiMode != .off, forKey: Settings.neuralLoadingKey)
+        if options.zenzaiMode != .off, !loadStarted {
+            loadStarted = true
+            defaults.set(defaults.integer(forKey: Settings.neuralUnfinishedLoadsKey) + 1, forKey: Settings.neuralUnfinishedLoadsKey)
+        }
         queue.async { [self] in
             var text = ComposingText()
             text.insertAtCursorPosition("あ", inputStyle: .direct)
-            _ = converter.requestCandidates(text, options: options)
+            _ = converter.candidates(for: text, options: options)
             converter.stopComposition()
-            defaults.set(false, forKey: Settings.neuralLoadingKey)
+            defaults.set(0, forKey: Settings.neuralUnfinishedLoadsKey)
             guard options.zenzaiMode != .off, let model = Self.neuralModel else { return }
-            let loaded = converter.zenzStatus == "load \(model.absoluteString)"
+            let loaded = converter.main.zenzStatus == "load \(model.absoluteString)"
             DispatchQueue.main.async { [self] in neuralLoaded = loaded }
         }
     }
@@ -113,7 +120,7 @@ final class InputEngine: ObservableObject {
                 let reading = $0.userInput.applyingTransform(.hiraganaToKatakana, reverse: false) ?? $0.userInput
                 return DicdataElement(word: $0.documentText, ruby: reading, cid: CIDData.固有名詞.cid, mid: MIDData.一般.mid, value: -6)
             }
-            self?.queue.async { self?.converter.importDynamicUserDictionary(words) }
+            self?.queue.async { self?.converter.main.importDynamicUserDictionary(words) }
         }
     }
 
@@ -237,14 +244,14 @@ final class InputEngine: ObservableObject {
         proxy.setMarkedText(candidate.text, selectedRange: NSRange(location: candidate.text.utf16.count, length: 0))
         proxy.unmarkText()
         if candidate.text != candidates.first?.text, let reading = reading(of: candidate) {
-            choices.remember(candidate.text, for: reading)
+            choices.remember(candidate, over: candidates.first, for: reading)
         }
         composing.prefixComplete(composingCount: candidate.composingCount)
         leftContext += candidate.text
         selectedIndex = nil
         queue.async { [self] in
-            converter.setCompletedData(candidate)
-            converter.updateLearningData(candidate)
+            converter.main.setCompletedData(candidate)
+            converter.main.updateLearningData(candidate)
         }
         if isComposing {
             refresh()
@@ -270,8 +277,8 @@ final class InputEngine: ObservableObject {
             return
         }
         queue.async { [self] in
-            converter.updateLearningData(base, with: prediction)
-            converter.commitUpdateLearningData()
+            converter.main.updateLearningData(base, with: prediction)
+            converter.main.commitUpdateLearningData()
         }
         predictions = []
         if prediction.isTerminal {
@@ -290,15 +297,15 @@ final class InputEngine: ObservableObject {
 
     /// Deletes what was learned about a candidate (long press → confirm).
     func forget(_ candidate: Candidate) {
-        if let reading = reading(of: candidate), choices[reading] == candidate.text { choices.forget(reading) }
-        queue.async { [self] in converter.forgetMemory(candidate) }
+        choices.forget(candidate, for: reading(of: candidate))
+        queue.async { [self] in converter.main.forgetMemory(candidate) }
         forgetTarget = nil
         if isComposing { refresh() }
     }
 
     func forgetEverything() {
         choices.forgetAll()
-        queue.async { [self] in converter.resetMemory() }
+        queue.async { [self] in converter.main.resetMemory() }
     }
 
     // MARK: - Internals
@@ -307,10 +314,6 @@ final class InputEngine: ObservableObject {
     private func reading(of candidate: Candidate) -> String? {
         let kana = composing.convertTarget
         return candidate.rubyCount <= kana.count ? String(kana.prefix(candidate.rubyCount)) : nil
-    }
-
-    private func ordered(_ result: ConversionResult, reading: String) -> [Candidate] {
-        Array(orderedCandidates(result.mainResults, reading: reading, preferred: choices[reading]).prefix(60))
     }
 
     private func dismissPredictions() {
@@ -325,7 +328,7 @@ final class InputEngine: ObservableObject {
         let gen = generation
         let options = self.options
         queue.async { [self] in
-            let results = converter.requestPostCompositionPredictionCandidates(leftSideCandidate: base, options: options)
+            let results = converter.main.requestPostCompositionPredictionCandidates(leftSideCandidate: base, options: options)
             DispatchQueue.main.async { [self] in
                 guard gen == generation, !isComposing else { return }
                 predictions = Array(results.prefix(20))
@@ -341,7 +344,7 @@ final class InputEngine: ObservableObject {
         selectedIndex = nil
         candidatesGeneration = -1
         queue.async { [self] in
-            converter.commitUpdateLearningData()
+            converter.main.commitUpdateLearningData()
             converter.stopComposition()
         }
     }
@@ -359,12 +362,13 @@ final class InputEngine: ObservableObject {
         let gen = generation
         let target = composing.prefixToCursorPosition()
         let options = self.options
+        let choices = self.choices
         queue.async { [self] in
             guard latestGeneration.withLock({ $0 }) == gen else { return }
-            let result = converter.requestCandidates(target, options: options)
+            let result = Array(converter.candidates(for: target, options: options, choices: choices).prefix(60))
             DispatchQueue.main.async { [self] in
                 guard gen == generation else { return }
-                candidates = ordered(result, reading: target.convertTarget)
+                candidates = result
                 candidatesGeneration = gen
             }
         }
@@ -375,8 +379,8 @@ final class InputEngine: ObservableObject {
         guard isComposing, candidatesGeneration != generation else { return }
         let target = composing.prefixToCursorPosition()
         let options = self.options
-        let result = queue.sync { converter.requestCandidates(target, options: options) }
-        candidates = ordered(result, reading: target.convertTarget)
+        let choices = self.choices
+        candidates = queue.sync { Array(converter.candidates(for: target, options: options, choices: choices).prefix(60)) }
         candidatesGeneration = generation
     }
 
@@ -402,7 +406,7 @@ enum Settings {
     static let fullWidthSpaceKey = "fullWidthSpace"
     static let keyHeightKey = "keyHeight"
     static let neuralKey = "neural"
-    static let neuralLoadingKey = "neuralLoading"
+    static let neuralUnfinishedLoadsKey = "neuralUnfinishedLoads"
 
     static var neural: Bool { UserDefaults.standard.object(forKey: neuralKey) as? Bool ?? true }
     static var haptics: Bool { UserDefaults.standard.object(forKey: hapticsKey) as? Bool ?? true }

@@ -1,6 +1,6 @@
 # OkuriKey
 
-iPhone 用の自作キーボード。Gboard（Android）の 12 キー配列で、「た」の左に ◀、「は」の右に ▶ を置いている。かな漢字変換には [AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter)（MIT）と、変換モデル [zenz-v3.2-small](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf)（CC BY-SA 4.0、約74MB）を使う。モデルはリポジトリに入れず、ビルド時に取得する。標準の辞書に無い人名・地名（約19万語）は、[Mozc](https://github.com/google/mozc) の辞書（BSD-3-Clause、IPAdic ほか）からビルド時に作る（`Converter/Sources/NameDictionary`）。候補の並び順の決まりは `Converter/Sources/Converter/CandidateOrder.swift` にある。
+iPhone 用の自作キーボード。Gboard（Android）の 12 キー配列で、「た」の左に ◀、「は」の右に ▶ を置いている。かな漢字変換には [AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter)（MIT）と、変換モデル [zenz-v3.2-small](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf)（CC BY-SA 4.0、約74MB）を使う。モデルはリポジトリに入れず、ビルド時に取得する。標準の辞書に無い人名・地名（約21万1千語。「中央区」のような地名＋区・市・駅を含む）は、[Mozc](https://github.com/google/mozc) の辞書（BSD-3-Clause、IPAdic ほか）からビルド時に作る（`Converter/Sources/NameDictionary`）。アプリと測定が使う変換の入り口は `Converter/Sources/Converter/KeyboardConverter.swift`、候補の並び順の決まりは `CandidateOrder.swift` にある。
 
 ## ビルド
 main に push すると、GitHub Actions（macOS）が署名なしの `OkuriKey.ipa` を作る。Actions の実行結果ページの「Artifacts」からダウンロードする。
@@ -29,7 +29,7 @@ main に push すると、GitHub Actions（macOS）が署名なしの `OkuriKey.
 - ◀▶：変換候補を選んでいる間は、変換する範囲を縮めたり伸ばしたりする（例：「きょうはいしゃ」を「きょうは」だけ変換）
 - フリック中は、入る文字を指の上に吹き出しで表示する
 - 候補欄：入力中は変換候補（▼ で一覧表示）、確定直後は次に続く言葉の予測、何もないときは 📋 貼り付けと ⚙ 設定
-- 選んだ変換は、同じ読みで次から先頭に出る（iPhone の中だけに保存）。候補を長押しすると、覚えた変換を忘れさせられる
+- 選んだ変換は、同じ読みで次から先頭に出る。人名・地名と、同じ語の表記違い（子供／子ども など）は、文の中でも効く。「橋」と「箸」のような別の語は、文に合わせて変換モデルが決める（iPhone の中だけに保存）。候補を長押しすると、覚えた変換を忘れさせられる
 - ⚙ 設定：覚えた変換の全消去、高精度変換のオン・オフと動作状態、キーの振動・音、全角スペース、キーの高さ（小・中・大）
 - ゛゜大⇔小：カーソルの直前の文字を、濁点・半濁点・小文字に切り替える
 - 英字は QWERTY 配列。⇧ を押すごとに、次の1文字だけ大文字 → ずっと大文字（⇪）→ 元に戻る、の順に切り替わる。「.」「@」などは「記号」の「ABC記号」タブから入れる
